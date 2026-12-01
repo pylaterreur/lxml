@@ -56,8 +56,18 @@ def build_libxml2xslt_via_vcpkg(download_dir, static_include_dirs, static_librar
     if download_only:
         command += ["--only-downloads"]
 
-    import subprocess
-    subprocess.run(command, check=True)
+    # vcpkg downloads its own tools (cmake, ninja, ...) from GitHub releases, which fails
+    # now and then on CI runners, and it does not retry such failures itself.
+    for retry_after_seconds in (10, 30, 60, None):
+        try:
+            subprocess.run(command, check=True)
+        except subprocess.CalledProcessError as exc:
+            if retry_after_seconds is None:
+                raise
+            print(f"vcpkg failed with exit status {exc.returncode}, retrying in {retry_after_seconds} seconds…")
+            time.sleep(retry_after_seconds)
+        else:
+            break
 
     installed_path = Path('build/vcpkg_installed') / triplet
     include = installed_path / 'include'
