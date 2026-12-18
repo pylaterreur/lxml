@@ -39,7 +39,6 @@ jobs:
       matrix:
         os:
           - "ubuntu-24.04"
-          - "macos-latest"
           - "windows-11-arm"
         include:
           - os: "windows-2022"
