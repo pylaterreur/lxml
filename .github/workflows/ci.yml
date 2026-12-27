@@ -76,6 +76,9 @@ jobs:
 
   ci:
     needs: [ cache_libs ]
+    # Run also when one of the cache jobs could not run, e.g. when no macOS runner was available.
+    # The jobs then download the libraries that they do not find in the cache.
+    if: ${{ !cancelled() && needs.cache_libs.result != 'skipped' }}
 
     env:
       OS_NAME: ${{ matrix.os }}
@@ -395,6 +398,7 @@ jobs:
 
   pydebug:
     needs: [ cache_libs ]
+    if: ${{ !cancelled() && needs.cache_libs.result != 'skipped' }}
     uses: ./.github/workflows/compiled_python.yml
     with:
       name: pydebug
@@ -408,6 +412,7 @@ jobs:
 
   pydebug-ft:
     needs: [ cache_libs ]
+    if: ${{ !cancelled() && needs.cache_libs.result != 'skipped' }}
     uses: ./.github/workflows/compiled_python.yml
     with:
       name: pydebug
