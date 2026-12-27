@@ -1,0 +1,342 @@
+# Fork-only CI gate of pylaterreur/lxml (never pushed to lxml/lxml): lxml's CI (ci.yml of
+# lxml master e02cba67) for one commit, given by its sha, on Linux and Windows, so that it does not
+# depend on GitHub's macOS capacity.  Changes from ci.yml: the workflow_dispatch trigger with the
+# sha input, every checkout uses ref: <sha>, no macos-latest in the matrices, and copies of
+# cache_libs.yml and compiled_python.yml that check out the sha (the reusable workflows of a run
+# come from the branch of the calling workflow, not from the tested commit).
+name: CI gate
+run-name: "CI gate ${{ inputs.label }} ${{ inputs.sha }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "The commit to test (must be in this repository)"
+        required: true
+        type: string
+      label:
+        description: "A label for the run name"
+        required: false
+        default: ""
+        type: string
+
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.sha }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read  # to fetch code (actions/checkout)
+
+
+jobs:
+  cache_libs:
+    uses: ./.github/workflows/ci-gate-cache-libs.yml
+    with:
+      sha: ${{ inputs.sha }}
+    secrets: inherit
+
+  ci:
+    needs: [ cache_libs ]
+
+    env:
+      OS_NAME: ${{ matrix.os }}
+      PYTHON_VERSION: ${{ matrix.python-version }}
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+      COVERAGE: false
+      GCC_VERSION: 11
+      USE_CCACHE: 1
+      CCACHE_SLOPPINESS: "pch_defines,time_macros"
+      CCACHE_COMPRESS: 1
+      CCACHE_MAXSIZE: "100M"
+      LXML_CSTD: c11
+      ZLIB_VERSION: ${{ startsWith(matrix.os, 'windows-') && needs.cache_libs.outputs.WIN_ZLIB_VERSION || needs.cache_libs.outputs.ZLIB_VERSION }}
+      LIBICONV_VERSION: ${{ startsWith(matrix.os, 'windows-') && needs.cache_libs.outputs.WIN_LIBICONV_VERSION || needs.cache_libs.outputs.LIBICONV_VERSION }}
+      LIBXML2_VERSION: ${{ startsWith(matrix.os, 'windows-') && needs.cache_libs.outputs.WIN_LIBXML2_VERSION || needs.cache_libs.outputs.LIBXML2_VERSION }}
+      LIBXSLT_VERSION: ${{ startsWith(matrix.os, 'windows-') && needs.cache_libs.outputs.WIN_LIBXSLT_VERSION || needs.cache_libs.outputs.LIBXSLT_VERSION }}
+
+    strategy:
+      # Allows for matrix sub-jobs to fail without canceling the rest
+      fail-fast: false
+
+      # MATRIX:
+      # =======
+      # Required parameters:
+      #  os                  the os to run on
+      #  python-version      the python version to use
+      #  backend             the backend to use
+      #  env                 any additional env variables. Set to '{}' for none
+      # Optional parameters:
+      #  allowed_failure     whether the job is allowed to fail
+      #  extra_hash          extra hash str to differentiate from other caches with similar name (must always start with '-')
+      matrix:
+        # Tests [amd64]
+        #
+        os:
+          - "ubuntu-24.04"
+          - "ubuntu-24.04-arm"
+          - "windows-2022"
+          - "windows-11-arm"
+        python-version:
+          - "3.9"
+          - "3.10"
+          - "3.11"
+          - "3.12"
+          - "3.13"
+          - "3.13t"
+          - "3.14"
+          - "3.14t"
+          - "3.15"
+          - "3.15t"
+          - "3.16-dev"
+          - "3.16t-dev"
+        env:
+          - { STATIC_DEPS: true }
+          - { STATIC_DEPS: false }
+
+        include:
+          #- os: ubuntu-latest
+          #  python-version: "3.16-dev"
+          #  allowed_failure: true
+
+          - os: ubuntu-24.04
+            python-version: "3.9"
+            env: {STATIC_DEPS: true, WITH_REFNANNY: true}
+            extra_hash: "-refnanny"
+          - os: ubuntu-latest
+            python-version: "3.13"
+            env: {STATIC_DEPS: true, WITH_REFNANNY: true}
+            extra_hash: "-refnanny"
+
+          # Coverage setup
+          - os: ubuntu-latest
+            python-version: "3.10"
+            env: { COVERAGE: true, STATIC_DEPS: true }
+            extra_hash: "-coverage"
+
+          # Old library setup with minimum version requirements
+          - os: ubuntu-latest
+            python-version: "3.12"
+            env: {
+              STATIC_DEPS: true,
+              LIBXML2_VERSION: 2.9.2,
+              LIBXSLT_VERSION: 1.1.27,
+            }
+            extra_hash: "-oldlibs29"
+          - os: ubuntu-24.04
+            python-version: "3.12"
+            env: {
+              STATIC_DEPS: true,
+              LIBXML2_VERSION: 2.10.4,
+              LIBXSLT_VERSION: 1.1.37,
+            }
+            extra_hash: "-oldlibs210"
+          - os: ubuntu-24.04
+            python-version: "3.12"
+            env: {
+              STATIC_DEPS: true,
+              LIBXML2_VERSION: 2.11.9,
+              LIBXSLT_VERSION: 1.1.37,
+            }
+            extra_hash: "-oldlibs211"
+          - os: ubuntu-24.04
+            python-version: "3.12"
+            env: {
+              STATIC_DEPS: true,
+              LIBXML2_VERSION: 2.12.10,
+              LIBXSLT_VERSION: 1.1.37,
+            }
+            extra_hash: "-oldlibs212"
+          - os: ubuntu-24.04
+            python-version: "3.12"
+            env: {
+              STATIC_DEPS: true,
+              LIBXML2_VERSION: 2.13.9,
+              LIBXSLT_VERSION: 1.1.40,
+            }
+            extra_hash: "-oldlibs213"
+          - os: ubuntu-latest
+            python-version: "3.12"
+            env: {
+              STATIC_DEPS: true,
+              LIBXML2_VERSION: 2.14.6,
+              LIBXSLT_VERSION: 1.1.43,
+            }
+            extra_hash: "-oldlibs214"
+
+          - os: ubuntu-latest
+            python-version: "3.12"
+            #allowed_failure: true
+            env: {
+              STATIC_DEPS: true,
+              LIBXML2_VERSION: "",
+              LIBXSLT_VERSION: "",
+            }
+            extra_hash: "-latestlibs"
+          - os: ubuntu-latest
+            python-version: pypy-3.11
+            #python-version: pypy-3.11
+            #allowed_failure: true
+            env: {
+              STATIC_DEPS: true,
+              LIBXML2_VERSION: "",
+              LIBXSLT_VERSION: "",
+            }
+            extra_hash: "-latestlibs"
+
+          - os: ubuntu-latest
+            python-version: "3.12"
+            #allowed_failure: true
+            env: {
+              STATIC_DEPS: "true",
+              LIBXML2_VERSION: "",
+              LIBXSLT_VERSION: "",
+              WITHOUT_ZLIB: "true",
+            }
+            extra_hash: "-nozlib"
+
+          # Ubuntu sub-jobs:
+          # ================
+          # Pypy
+          - os: ubuntu-latest
+            python-version: pypy-3.11
+            env: { STATIC_DEPS: false }
+            #allowed_failure: true
+          - os: ubuntu-latest
+            python-version: pypy-3.12
+            env: { STATIC_DEPS: false }
+            #allowed_failure: true
+
+          # MacOS sub-jobs
+          # ==============
+          #- os: macos-latest
+          #  allowed_failure: true   # Unicode parsing fails in Py3
+
+        exclude:
+          # Windows sub-jobs
+          # ==============
+          - os: windows-2022
+            env: { STATIC_DEPS: false }  # always static
+          - os: windows-11-arm
+            env: { STATIC_DEPS: false }  # always static
+          - os: windows-11-arm
+            python-version: "3.9"  # setup-python only supports 3.11+ on windows arm
+          - os: windows-11-arm
+            python-version: "3.10"  # setup-python only supports 3.11+ on windows arm
+
+    # This defaults to 360 minutes (6h) which is way too long and if a test gets stuck, it can block other pipelines.
+    # From testing, the runs tend to take 8-20 minutes, so a limit of 45 minutes should be enough.
+    timeout-minutes: 45
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          fetch-depth: 1
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install MacOS dependencies
+        if: runner.os == 'macOS'
+        run: |
+          brew install automake libtool ccache
+          ln -s /usr/local/bin/glibtoolize /usr/local/bin/libtoolize
+
+      - name: ccache
+        uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2.26
+        if: runner.os == 'Linux' || runner.os == 'macOS'
+        with:
+          max-size: ${{ (matrix.env.STATIC_DEPS == false || matrix.env.STATIC_DEPS == 'false') && '100M' || '200M' }}
+          create-symlink: true
+          key: ${{ runner.os }}-${{ runner.arch }}-ccache${{ matrix.extra_hash }}-${{ (matrix.env.STATIC_DEPS == false || matrix.env.STATIC_DEPS == 'false') && matrix.python-version || 'anypy' }}-${{ matrix.env.STATIC_DEPS }}-${{ matrix.env.LIBXML2_VERSION || env.LIBXML2_VERSION }}-${{ matrix.env.LIBXSLT_VERSION || env.LIBXSLT_VERSION }}
+
+      - name: Cache [libs]
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: matrix.env.STATIC_DEPS
+        with:
+          path: |
+            libs/*.xz
+            libs/*.gz
+            libs/*.zip
+          key: libs-${{ runner.os }}-${{ contains(matrix.only, 'win32') && 'i686' || '' }}-${{ env.LIBXML2_VERSION }}-${{ env.LIBXSLT_VERSION }}-${{ env.LIBICONV_VERSION }}-${{ env.ZLIB_VERSION }}
+
+      - name: Run CI
+        continue-on-error: ${{ matrix.allowed_failure || false }}
+        env: ${{ matrix.env }}
+        run: bash -c 'GITHUB_API_TOKEN="${{ secrets.GITHUB_TOKEN }}"  bash ./tools/ci-run.sh'
+
+      - name: Upload Coverage Report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.env.COVERAGE
+        with:
+          name: pycoverage_html
+          path: coverage*
+          if-no-files-found: ignore
+
+
+  website:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          fetch-depth: 1
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: 3.14
+
+      - name: Install dependencies
+        run: |
+          (sudo apt-get update  &&  sudo apt-get install -y  libxml2-16 libxml2-dev libxslt1.1 libxslt1-dev \
+            ||  sudo apt-get install -y  libxml2 libxml2-dev libxslt1.1 libxslt1-dev) &
+          (python -m pip install -U  pip setuptools  && \
+            python -m pip install -U  -r requirements.txt  -r docs-requirements.txt  -r test-requirements.txt  && \
+            python -m pip install --no-deps  lxml_html_clean \
+            ) &
+          wait
+
+      - name: Build docs
+        run: CFLAGS="-O1 -g2 -fPIC"  make html
+
+      - name: Upload docs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: website_html
+          path: doc/html
+          if-no-files-found: ignore
+
+
+  pydebug:
+    needs: [ cache_libs ]
+    uses: ./.github/workflows/ci-gate-compiled-python.yml
+    with:
+      sha: ${{ inputs.sha }}
+      name: pydebug
+      freethreading: false
+      ZLIB_VERSION: ${{ needs.cache_libs.outputs.ZLIB_VERSION }}
+      LIBICONV_VERSION: ${{ needs.cache_libs.outputs.LIBICONV_VERSION }}
+      LIBXML2_VERSION: ${{ needs.cache_libs.outputs.LIBXML2_VERSION }}
+      LIBXSLT_VERSION: ${{ needs.cache_libs.outputs.LIBXSLT_VERSION }}
+    secrets: inherit
+
+
+  pydebug-ft:
+    needs: [ cache_libs ]
+    uses: ./.github/workflows/ci-gate-compiled-python.yml
+    with:
+      sha: ${{ inputs.sha }}
+      name: pydebug
+      freethreading: true
+      ZLIB_VERSION: ${{ needs.cache_libs.outputs.ZLIB_VERSION }}
+      LIBICONV_VERSION: ${{ needs.cache_libs.outputs.LIBICONV_VERSION }}
+      LIBXML2_VERSION: ${{ needs.cache_libs.outputs.LIBXML2_VERSION }}
+      LIBXSLT_VERSION: ${{ needs.cache_libs.outputs.LIBXSLT_VERSION }}
+    secrets: inherit
