@@ -1,4 +1,4 @@
-# Fork-only copy of lxml's cache_libs.yml for ci-gate.yml: checks out the sha, no macOS.
+# Fork-only copy of lxml's cache_libs.yml for ci-gate.yml: checks out the sha, only Linux and Windows x64.
 name: CI gate libs
 
 on:
@@ -41,12 +41,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # only the platforms of the ci-gate.yml matrix
         os:
           - "ubuntu-24.04"
-          - "windows-11-arm"
         include:
-          - os: "windows-2022"
-            windows-arch: "win32"
           - os: "windows-2022"
             windows-arch: "win64"
 
