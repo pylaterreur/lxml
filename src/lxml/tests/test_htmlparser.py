@@ -566,6 +566,30 @@ class HtmlParserTestCase(HelperTestCase):
         self.assertEqual('a', root[0][0].tag)
         self.assertEqual('2011-03-13_135411/', root[0][0].get("href"))
 
+    def test_html_pull_parser_remove_element(self):
+        for length in (0, 1, 100, 10000):
+            with self.subTest(length=length):
+                parser = self.etree.HTMLPullParser()
+                parser.feed(f'<html><body>abc<a>{"x" * length}</a>')
+                [(_, element)] = parser.read_events()
+                body = element.getparent()
+                body.remove(element)
+                parser.feed('def</body></html>')
+                parser.close()
+                self.assertEqual('abcdef', body.text)
+
+    def test_html_pull_parser_replace_unfinished_script(self):
+        for length in (1, 3000):
+            with self.subTest(length=length):
+                parser = self.etree.HTMLPullParser(events=('start',), tag='script')
+                parser.feed(f'<html><head><script>{"x" * 5000}')
+                [(_, script)] = parser.read_events()
+                seen = len(script.text or '')
+                script.text = 'a' * length
+                parser.feed('def</script></head></html>')
+                parser.close()
+                self.assertEqual('a' * length + 'x' * (5000 - seen) + 'def', script.text)
+
     def test_html_parser_target_tag(self):
         assertFalse  = self.assertFalse
         events = []

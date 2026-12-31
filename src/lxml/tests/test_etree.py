@@ -957,6 +957,15 @@ class ETreeOnlyTestCase(HelperTestCase):
             [1,2,1,4],
             counts)
 
+    def test_iterparse_remove_from_parent(self):
+        records = [f'<b><c>{i}</c><d/>text</b>\n' for i in range(2000)]
+        f = BytesIO(f'<a>\n{"".join(records)}</a>'.encode())
+        values = []
+        for _, element in self.etree.iterparse(f, tag='b', chunk_size=1000):
+            values.append(int(element.findtext('c')))
+            element.getparent().remove(element)
+        self.assertEqual(list(range(2000)), values)
+
     def test_iterparse_huge_tree(self):
         iterparse = self.etree.iterparse
         f = BytesIO(b'<a><b><d/></b><c/></a>')
@@ -6680,6 +6689,99 @@ class XMLPullParserTest(unittest.TestCase):
         self.assertFalse(list(events))
         root = parser.close()
         self.assertEqual('root-huhu', root.tag)
+
+    def _change_tree_between_chunks(self, chunks, change, **parser_options):
+        """Call change(parent, element) for the last element that is finished in the first chunk.
+
+        Returns the text of the tree, and the part of the element's tail that was there before the change.
+        """
+        parser = self.etree.XMLPullParser(**parser_options)
+        parser.feed(chunks[0])
+        element = [element for _, element in parser.read_events()][-1]
+        tail = element.tail or ''
+        change(element.getparent(), element)
+        for chunk in chunks[1:]:
+            parser.feed(chunk)
+        return ''.join(parser.close().itertext()), tail
+
+    def test_pull_remove_element(self):
+        for length in (0, 1, 100, 10000):
+            with self.subTest(length=length):
+                text, _ = self._change_tree_between_chunks(
+                    [f'<root>abc<a>{"x" * length}</a>', 'def</root>'],
+                    lambda parent, element: parent.remove(element))
+                self.assertEqual('abcdef', text)
+
+    def test_pull_remove_element_with_unfinished_tail(self):
+        for length in (1, 3000):
+            with self.subTest(length=length):
+                text, tail = self._change_tree_between_chunks(
+                    [f'<root>{"a" * length}<a/>{"x" * 2000}', 'def</root>'],
+                    lambda parent, element: parent.remove(element))
+                self.assertTrue(tail)
+                self.assertEqual('a' * length + 'x' * (2000 - len(tail)) + 'def', text)
+
+    def test_pull_replace_unfinished_tail(self):
+        for length in (0, 1, 3000):
+            with self.subTest(length=length):
+                text, tail = self._change_tree_between_chunks(
+                    [f'<root><a/>{"x" * 2000}', 'def</root>'],
+                    lambda parent, element: setattr(element, 'tail', 'a' * length))
+                self.assertTrue(tail)
+                self.assertEqual('a' * length + 'x' * (2000 - len(tail)) + 'def', text)
+
+    def test_pull_replace_unfinished_cdata_tail(self):
+        for length in (1, 3000):
+            with self.subTest(length=length):
+                text, tail = self._change_tree_between_chunks(
+                    [f'<root><a/><![CDATA[{"x" * 2000}', 'def]]></root>'],
+                    lambda parent, element: setattr(element, 'tail', self.etree.CDATA('a' * length)),
+                    strip_cdata=False)
+                self.assertEqual('a' * length + 'x' * (2000 - len(tail)) + 'def', text)
+
+    def test_pull_extend_unfinished_tail(self):
+        from lxml import html
+
+        def add_and_drop(parent, element):
+            new_element = html.Element('span')
+            new_element.tail = 'abc'
+            parent.append(new_element)
+            new_element.drop_tree()
+
+        text, tail = self._change_tree_between_chunks([f'<root><a/>{"x" * 2000}', 'def</root>'], add_and_drop)
+        self.assertTrue(tail)
+        self.assertEqual(tail + 'abc' + 'x' * (2000 - len(tail)) + 'def', text)
+
+    def test_pull_remove_element_before_blank_text(self):
+        text, _ = self._change_tree_between_chunks(
+            [f'<!DOCTYPE root [<!ELEMENT root (a*)><!ELEMENT a (#PCDATA)>]><root>\n<a>{"x" * 1000}</a>',
+             '\n  <a>def</a></root>'],
+            lambda parent, element: parent.remove(element))
+        self.assertEqual('\n\n  def', text)
+
+    def test_pull_move_element_to_other_tree(self):
+        tostring = self.etree.tostring
+        parser = self.etree.XMLPullParser()
+        parser.feed(f'<root><a>text<b/>tail</a>{"x" * 1000}')
+        b, a = [element for _, element in parser.read_events()]
+        other = self.etree.Element('other')
+        other.append(a)
+        tail = a.tail
+        self.assertEqual(f'<other><a>text<b/>tail</a>{tail}</other>'.encode(), tostring(other))
+        parser.feed('def</root>')
+        self.assertEqual('x' * (1000 - len(tail)) + 'def', parser.close().text)
+        self.assertEqual(f'<other><a>text<b/>tail</a>{tail}</other>'.encode(), tostring(other))
+
+    def test_pull_set_text_in_init(self):
+        class Element(self.etree.ElementBase):
+            def _init(self):
+                if self.text is None:
+                    self.text = 'abc'
+
+        parser = self.etree.XMLPullParser()
+        parser.set_element_class_lookup(self.etree.ElementDefaultClassLookup(element=Element))
+        parser.feed(f'<root>{"x" * 1000}<a>def</a></root>')
+        self.assertEqual(['abc' + 'x' * 1000, 'abcdef'], list(parser.close().itertext()))
 
     def test_pull_after_parse_error(self):
         parser = self.etree.XMLPullParser(['start', 'end'])
