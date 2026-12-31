@@ -274,9 +274,9 @@ cdef class _SaxParserContext(_ParserContext):
             node = _nodeEventFactory(event_name, c_node)
             self._pending_events.append(node)
         else:
-            node = _elementFactory(self._doc, c_node)
             if self._pending_events:
                 self._flushPendingEvents()
+            node = _elementFactory(self._doc, c_node)
             self.events_iterator.add_event( (event_name, node) )
         return node
 
@@ -306,9 +306,9 @@ cdef class _SaxParserContext(_ParserContext):
             if needs_start_event:
                 self._pending_events.append(node)
         else:
-            node = _elementFactory(self._doc, c_node)
             if self._pending_events:
                 self._flushPendingEvents()
+            node = _elementFactory(self._doc, c_node)
             if needs_start_event:
                 self.events_iterator.add_event( ('start', node) )
 
@@ -370,6 +370,17 @@ cdef class _SaxParserContext(_ParserContext):
                 (<_PendingNodeEvent> event).resolve(self._doc) if type(event) is _PendingNodeEvent else event)
         self._pending_events = None
         return 0
+
+    @cython.final
+    cdef void flushPostponedEvents(self) noexcept:
+        """Create the elements of the postponed events at the end of a chunk, before users can
+        change the tree and delete them.
+        """
+        if self._pending_events and not self._isRetainingEvents():
+            try:
+                self._flushPendingEvents()
+            except:
+                self._handleSaxException(self._c_ctxt)
 
     @cython.final
     cdef int flushEvents(self) except -1:

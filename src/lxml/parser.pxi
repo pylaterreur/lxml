@@ -1853,6 +1853,12 @@ cdef class _FeedParser(_BaseParser):
                 else:
                     error = 0
 
+        if (pctxt.wellFormed or recover) and isinstance(context, _SaxParserContext):
+            (<_SaxParserContext>context).flushPostponedEvents()
+            if context._has_raised():
+                recover = 0
+                error = 1
+
         if not pctxt.wellFormed and xmlparser.xmlCtxtIsStopped(pctxt) and context._has_raised():
             # propagate Python exceptions immediately
             recover = 0

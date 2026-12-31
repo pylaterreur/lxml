@@ -6843,6 +6843,17 @@ class XMLPullParserTest(unittest.TestCase):
             ['root', 'b', 'b', 'a', 'a', 'root'],
             [element.tag for _, element in parser.read_events()])
 
+    def test_pull_init_error_of_element_of_entity(self):
+        class Element(self.etree.ElementBase):
+            def _init(self):
+                if self.tag == 'b':
+                    raise ValueError('b')
+
+        parser = self.etree.XMLPullParser(events=['start', 'end'])
+        parser.set_element_class_lookup(self.etree.ElementDefaultClassLookup(element=Element))
+        with self.assertRaises(ValueError):
+            parser.feed('<!DOCTYPE root [<!ENTITY e "<b/>">]><root>&e;')
+
     def test_pull_after_parse_error(self):
         parser = self.etree.XMLPullParser(['start', 'end'])
         with self.assertRaises(self.etree.XMLSyntaxError):
