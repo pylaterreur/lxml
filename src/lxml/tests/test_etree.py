@@ -6796,6 +6796,53 @@ class XMLPullParserTest(unittest.TestCase):
         parser.feed('<root>text<a/>tail</root>')
         self.assertEqual(find_text(self.etree.XML('<root>text<a/>tail</root>')), find_text(parser.close()))
 
+    def test_pull_clear_root_after_entity(self):
+        parser = self.etree.XMLPullParser(events=['start', 'end'])
+        parser.feed('<!DOCTYPE root [<!ENTITY e "<b/><c/>">]><root><a/>&e;')
+        events = list(parser.read_events())
+        self.assertEqual(
+            [('start', 'root'), ('start', 'a'), ('end', 'a'),
+             ('start', 'b'), ('end', 'b'), ('start', 'c'), ('end', 'c')],
+            [(event, element.tag) for event, element in events])
+        root = events[0][1]
+        del events
+        root.clear()
+        parser.feed('<d/></root>')
+        self.assertEqual(
+            [('start', 'd'), ('end', 'd'), ('end', 'root')],
+            [(event, element.tag) for event, element in parser.read_events()])
+        self.assertEqual(['d'], [element.tag for element in parser.close()])
+
+    def test_pull_clear_root_after_entity_and_error(self):
+        parser = self.etree.XMLPullParser(events=['end'], recover=True)
+        parser.feed('<!DOCTYPE root [<!ENTITY e "<b/>">]><root><a/>&e;&undefined;')
+        root = [element for _, element in parser.read_events()][0].getparent()
+        root.clear()
+        parser.feed('<c/></root>')
+        self.assertEqual(
+            [('end', 'c'), ('end', 'root')],
+            [(event, element.tag) for event, element in parser.read_events()])
+
+    def test_pull_undefined_entity_in_entity(self):
+        parser = self.etree.XMLPullParser(events=['start', 'end'], resolve_entities=False)
+        parser.feed('<!DOCTYPE root [<!ENTITY e "<b/>&undefined;">]><root>&e;')
+        self.assertEqual(
+            [('start', 'root')],
+            [(event, element.tag) for event, element in parser.read_events()])
+
+    def test_pull_remove_element_of_entity_in_init(self):
+        class Element(self.etree.ElementBase):
+            def _init(self):
+                if self.tag == 'a':
+                    self.getparent().remove(self.getprevious())
+
+        parser = self.etree.XMLPullParser(events=['start', 'end'])
+        parser.set_element_class_lookup(self.etree.ElementDefaultClassLookup(element=Element))
+        parser.feed('<!DOCTYPE root [<!ENTITY e "<b/>">]><root>&e;<a/></root>')
+        self.assertEqual(
+            ['root', 'b', 'b', 'a', 'a', 'root'],
+            [element.tag for _, element in parser.read_events()])
+
     def test_pull_after_parse_error(self):
         parser = self.etree.XMLPullParser(['start', 'end'])
         with self.assertRaises(self.etree.XMLSyntaxError):
