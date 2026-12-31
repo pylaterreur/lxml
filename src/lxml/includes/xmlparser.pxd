@@ -77,6 +77,7 @@ cdef extern from "libxml/tree.h" nogil:
         startElementSAXFunc             startElement
         endElementSAXFunc               endElement
         charactersSAXFunc               characters
+        charactersSAXFunc               ignorableWhitespace
         cdataBlockSAXFunc               cdataBlock
         referenceSAXFunc                reference
         getEntitySAXFunc                getEntity
@@ -184,6 +185,8 @@ cdef extern from "libxml/parser.h" nogil:
         bint validate
         xmlError lastError
         xmlNode* node
+        int nodelen  # length of the last text node
+        int nodemem  # buffer size of the last text node, or <= 0
         xmlSAXHandler* sax
         void* userData
         int* spaceTab

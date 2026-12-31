@@ -625,7 +625,8 @@ cdef list fixElementDocument(xmlNode* c_element, _Document doc,
     cdef _Element proxy = None # init-to-None required due to fake-loop below
     cdef list proxies = []
     tree.BEGIN_FOR_EACH_FROM(c_element, c_node, 1)
-    if hasProxy(c_node):
+    # Text nodes can have a '_private' pointer that is not a proxy, see _addSaxText().
+    if tree._isElement(c_node) and hasProxy(c_node):
         proxy = getProxy(c_node)
         if proxy is not None:
             proxies.append(proxy)

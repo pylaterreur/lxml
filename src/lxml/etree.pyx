@@ -2319,7 +2319,8 @@ cdef _Element _elementFactory(_Document doc, xmlNode* c_node):
     if c_node is NULL:
         return None
 
-    if hasProxy(c_node):
+    # Text nodes can have a '_private' pointer that is not a proxy, see _addSaxText().
+    if _isElement(c_node) and hasProxy(c_node):
         # Reuse existing proxies.
         doc.lock_proxies()
         try:

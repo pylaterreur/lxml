@@ -106,6 +106,7 @@ cdef class _SaxParserContext(_ParserContext):
 
     # for event collecting
     cdef int _event_filter
+    cdef xmlNode* _c_last_text  # last text node written by the parser, may be deleted already
     cdef list _ns_stack
     cdef list _end_node_stack
     cdef list _pending_events  # None after running empty
@@ -219,6 +220,16 @@ cdef class _SaxParserContext(_ParserContext):
         self._origSaxPI = sax.processingInstruction
         if self._event_filter & PARSE_EVENT_FILTER_PI:
             sax.processingInstruction = <xmlparser.processingInstructionSAXFunc>_handleSaxPIEvent
+
+        # Users can change the tree while it is being parsed, including its last text node.
+        self._origSaxData = sax.characters
+        if sax.ignorableWhitespace is sax.characters:
+            # The parser compares the two.
+            sax.ignorableWhitespace = <xmlparser.charactersSAXFunc>_handleSaxText
+        sax.characters = <xmlparser.charactersSAXFunc>_handleSaxText
+        self._origSaxCData = sax.cdataBlock
+        if sax.cdataBlock is not NULL:
+            sax.cdataBlock = <xmlparser.cdataBlockSAXFunc>_handleSaxCData
 
     @cython.final
     cdef _setEventFilter(self, events, tag):
@@ -785,6 +796,54 @@ cdef void _handleSaxData(void* ctxt, const_xmlChar* c_data, int data_len) noexce
         context._handleSaxException(c_ctxt)
     finally:
         return  # swallow any further exceptions
+
+
+cdef void _handleSaxText(void* ctxt, const_xmlChar* c_data, int data_len) noexcept nogil:
+    # can only be called when collecting events
+    c_ctxt = <xmlparser.xmlParserCtxt*>ctxt
+    if c_ctxt._private is not NULL:
+        _addSaxText(c_ctxt, (<_SaxParserContext>c_ctxt._private)._origSaxData,
+                    tree.XML_TEXT_NODE, c_data, data_len)
+
+
+cdef void _handleSaxCData(void* ctxt, const_xmlChar* c_data, int data_len) noexcept nogil:
+    # can only be called when collecting events
+    c_ctxt = <xmlparser.xmlParserCtxt*>ctxt
+    if c_ctxt._private is not NULL:
+        _addSaxText(c_ctxt, (<_SaxParserContext>c_ctxt._private)._origSaxCData,
+                    tree.XML_CDATA_SECTION_NODE, c_data, data_len)
+
+
+cdef void _addSaxText(xmlparser.xmlParserCtxt* c_ctxt, xmlparser.charactersSAXFunc add_text,
+                      tree.xmlElementType node_type, const_xmlChar* c_data, int data_len) noexcept nogil:
+    """Let libxml2 append the text to the last child of the current element.
+
+    If that is a text node already, libxml2 extends it and expects that it is the text node that
+    it wrote last, with the length and buffer size that it remembers.  Correct them otherwise.
+    """
+    cdef xmlNode* c_text
+    cdef size_t length
+    if c_ctxt.node is NULL:
+        return
+
+    c_text = c_ctxt.node.last
+    if c_text is not NULL and c_text.type == node_type and (
+            c_ctxt.nodemem <= 0
+            # A new node can have the address of a deleted one, but not its '_private' pointer.
+            or c_text is not (<_SaxParserContext>c_ctxt._private)._c_last_text
+            or c_text._private is not <void*>c_ctxt
+            or c_text.content[c_ctxt.nodelen] != c'\0'):
+        length = 0 if c_text.content is NULL else cstring_h.strlen(<const char*>c_text.content)
+        # Do not let libxml2 extend text in place that is longer than XML_MAX_HUGE_LENGTH.
+        c_ctxt.nodelen = <int>length if length <= 1_000_000_000 else -1
+        c_ctxt.nodemem = c_ctxt.nodelen + 1
+
+    add_text(c_ctxt, c_data, data_len)
+
+    c_text = c_ctxt.node.last
+    if c_text is not NULL and c_text.type == node_type:
+        c_text._private = <void*>c_ctxt
+        (<_SaxParserContext>c_ctxt._private)._c_last_text = c_text
 
 
 cdef void _handleSaxTargetDoctype(void* ctxt, const_xmlChar* c_name,

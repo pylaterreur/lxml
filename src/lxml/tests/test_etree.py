@@ -6783,6 +6783,19 @@ class XMLPullParserTest(unittest.TestCase):
         parser.feed(f'<root>{"x" * 1000}<a>def</a></root>')
         self.assertEqual(['abc' + 'x' * 1000, 'abcdef'], list(parser.close().itertext()))
 
+    def test_pull_text_as_xpath_context_node(self):
+        def find_text(root):
+            def has_context_node(context):
+                return context.context_node is not None
+            try:
+                return root.xpath('//text()[f()]', extensions={(None, 'f'): has_context_node})
+            except Exception as exc:
+                return type(exc)
+
+        parser = self.etree.XMLPullParser()
+        parser.feed('<root>text<a/>tail</root>')
+        self.assertEqual(find_text(self.etree.XML('<root>text<a/>tail</root>')), find_text(parser.close()))
+
     def test_pull_after_parse_error(self):
         parser = self.etree.XMLPullParser(['start', 'end'])
         with self.assertRaises(self.etree.XMLSyntaxError):
