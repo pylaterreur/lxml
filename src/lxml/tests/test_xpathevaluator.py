@@ -150,6 +150,53 @@ class ETreeXPathTestCase(HelperTestCase):
         self.assertEqual(['v1'], values)
         self.assertEqual('value', values[0].getparent().tag)
 
+    def test_xpath_id_of_validated_attributes(self):
+        # Validation gives the ID attributes of the document the type from the schema or DTD.
+        schema = etree.XMLSchema(etree.XML('''
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <xs:element name="a">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="b" maxOccurs="unbounded">
+          <xs:complexType><xs:attribute name="k" type="xs:IDREF"/></xs:complexType>
+        </xs:element>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+</xs:schema>
+'''))
+        relaxng = etree.RelaxNG(etree.XML('''
+<element name="a" xmlns="http://relaxng.org/ns/structure/1.0"
+         datatypeLibrary="http://www.w3.org/2001/XMLSchema-datatypes">
+  <oneOrMore>
+    <element name="b"><attribute name="k"><data type="IDREF"/></attribute></element>
+  </oneOrMore>
+</element>
+'''))
+        dtd = etree.DTD(BytesIO(
+            b'<!ELEMENT a (b*)><!ELEMENT b EMPTY><!ATTLIST b k CDATA #REQUIRED>'))
+
+        document = '<a><b k="moved"/><b k="deleted"/><b k="changed"/><b k="kept"/></a>'
+        subtree = f'<r>{document}</r>'
+        for name, validator, xml in [
+                ('XMLSchema', schema, document),
+                ('XMLSchema subtree', schema, subtree),
+                ('RelaxNG', relaxng, document),
+                ('RelaxNG subtree', relaxng, subtree),
+                ('DTD subtree', dtd, subtree),  # A DTD replaces the IDs of a whole document.
+                ]:
+            with self.subTest(name):
+                root = etree.XML(f'<!DOCTYPE r [<!ATTLIST b k ID #REQUIRED>]>{xml}')
+                validated = next(root.iter('a'))
+                moved, deleted, changed, kept = validated
+                validator.assertValid(validated)
+
+                etree.Element('other').append(moved)
+                del deleted.attrib['k']
+                changed.set('k', 'new')
+                self.assertEqual([], root.xpath('id("moved deleted changed")'))
+                self.assertEqual([changed, kept], root.xpath('id("new kept")'))
+
     def test_xpath_list_comment(self):
         tree = self.parse('<a><!-- Foo --></a>')
         self.assertEqual(['<!-- Foo -->'],

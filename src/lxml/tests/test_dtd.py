@@ -146,6 +146,16 @@ class ETreeDtdTestCase(HelperTestCase):
         self.assertTrue([error for error in dtd.error_log
                          if 'id1' in error.message])
 
+    def test_dtd_validation_replaces_document_ids(self):
+        root = etree.XML('<!DOCTYPE a [<!ATTLIST b k ID #IMPLIED>]><a><b k="x"/></a>')
+        self.assertEqual([root[0]], root.xpath('id("x")'))
+
+        dtd = etree.DTD(BytesIO(
+            b'<!ELEMENT a (b)> <!ELEMENT b EMPTY> <!ATTLIST b k CDATA #IMPLIED>'))
+        dtd.assertValid(root)
+        root[0].set('k', 'y')
+        self.assertEqual([], root.xpath('id("x y")'))
+
     def test_dtd_api_internal(self):
         root = etree.XML(b'''
         <!DOCTYPE b SYSTEM "none" [

@@ -3,6 +3,7 @@ Test cases related to XML Schema parsing and validation
 """
 
 
+import threading
 import unittest
 
 from .common_imports import etree, BytesIO, HelperTestCase, fileInTestDir, make_doctest, SimpleFSPath
@@ -190,6 +191,80 @@ class ETreeXMLSchemaTestCase(HelperTestCase):
         self.assertEqual('hey', root[1].get('hardy'))
         self.assertEqual('ho', root[2].get('hardy'))
         self.assertEqual('hey', root[3].get('hardy'))
+
+    def test_xmlschema_parse_default_attributes_id(self):
+        # Adding the default attributes validates the document, which gives its ID attributes
+        # the type from the schema.
+        schema = etree.XMLSchema(self.parse('''
+<xsd:schema xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+  <xsd:element name="a">
+    <xsd:complexType>
+      <xsd:sequence>
+        <xsd:element name="b" type="BType" maxOccurs="unbounded" />
+      </xsd:sequence>
+    </xsd:complexType>
+  </xsd:element>
+  <xsd:complexType name="BType">
+    <xsd:attribute name="k" type="xsd:IDREF" />
+    <xsd:attribute name="hardy" type="xsd:string" default="hey" />
+  </xsd:complexType>
+</xsd:schema>
+'''))
+        parser = etree.XMLParser(schema=schema, attribute_defaults=True)
+        root = etree.XML('''\
+<!DOCTYPE a [<!ATTLIST b k ID #REQUIRED>]>
+<a><b k="moved"/><b k="deleted"/><b k="changed"/><b k="kept"/></a>''', parser)
+        moved, deleted, changed, kept = root
+        self.assertEqual('hey', kept.get('hardy'))
+
+        etree.Element('other').append(moved)
+        del deleted.attrib['k']
+        changed.set('k', 'new')
+        self.assertEqual([], root.xpath('id("moved deleted changed")'))
+        self.assertEqual([changed, kept], root.xpath('id("new kept")'))
+
+    def test_xmlschema_nested_validation_id(self):
+        # A Python error log can validate the document while it receives the errors of a validation.
+        schema = etree.XMLSchema(self.parse('''
+<xsd:schema xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+  <xsd:element name="a">
+    <xsd:complexType>
+      <xsd:sequence>
+        <xsd:element name="b" type="BType" maxOccurs="unbounded" />
+      </xsd:sequence>
+    </xsd:complexType>
+  </xsd:element>
+  <xsd:complexType name="BType">
+    <xsd:attribute name="k" type="xsd:IDREF" />
+    <xsd:attribute name="n" type="xsd:int" />
+  </xsd:complexType>
+</xsd:schema>
+'''))
+        root = etree.XML('''\
+<!DOCTYPE a [<!ATTLIST b k ID #REQUIRED>]>
+<a><b k="first"/><b k="invalid" n="x"/><b k="last"/></a>''')
+        results = []
+
+        class ErrorLog(etree.PyErrorLog):
+            def receive(self, entry):
+                if not results:
+                    results.append(None)
+                    results.append(schema.validate(root[0]))
+                    results.append(schema.validate(root))
+
+        def validate():
+            etree.use_global_python_log(ErrorLog())  # for this thread
+            results.append(schema.validate(root))
+
+        thread = threading.Thread(target=validate)
+        thread.start()
+        thread.join()
+        self.assertEqual([None, False, False, False], results)
+
+        for b in root:
+            b.set('k', f"new_{b.get('k')}")
+        self.assertEqual([], root.xpath('id("first invalid last")'))
+        self.assertEqual(root[:], root.xpath('id("new_first new_invalid new_last")'))
 
     def test_xmlschema_parse_fixed_attributes(self):
         # does not work as of libxml2 2.7.3

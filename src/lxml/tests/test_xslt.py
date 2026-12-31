@@ -1582,6 +1582,54 @@ class ETreeXSLTExtFuncTestCase(HelperTestCase):
         self.assertEqual(['b', 'c'], [child.tag for child in a])
         self.assertEqual(b'<root><a><b/><c/></a></root>', etree.tostring(root))
 
+    def _transform_and_move(self, root, move_element, value):
+        def move(ctxt, elements):
+            move_element(elements[0])
+            return elements
+
+        return etree.XSLT(etree.XML(f'''\
+<xsl:stylesheet version="1.0"
+    xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
+    xmlns:myns="testns"
+    exclude-result-prefixes="myns">
+  <xsl:template match="/">
+    <A before="{{generate-id(a/b[1]/@k)}}"><xsl:value-of select="{value}"/></A>
+  </xsl:template>
+</xsl:stylesheet>'''), extensions={('testns', 'move'): move})(root).getroot()
+
+    def test_extension_moves_element_with_generated_id(self):
+        # libxslt keeps flags in the type of the attributes that it numbers for generate-id().
+        other = etree.XML('<other><b/><b/></other>')
+        for name, move_element in {
+            'append': other.append,
+            'extend': lambda b: other.extend([b]),
+            'insert': lambda b: other.insert(0, b),
+            'addnext': lambda b: other[0].addnext(b),
+            'addprevious': lambda b: other[0].addprevious(b),
+            'replace': lambda b: other.replace(other[0], b),
+            'item': lambda b: other.__setitem__(0, b),
+            'slice': lambda b: other.__setitem__(slice(1), [b]),
+        }.items():
+            with self.subTest(name):
+                root = etree.XML('<!DOCTYPE a [<!ATTLIST b k ID #REQUIRED>]><a><b k="x"/><b k="y"/></a>')
+                result = self._transform_and_move(root, move_element, 'myns:move(a/b[1])/@k')
+                self.assertEqual('x', result.text)
+                self.assertEqual([root[0]], root.xpath('id("x y")'))
+
+    @unittest.skipIf(etree.LIBXSLT_VERSION < (1, 1, 39), "generate-id() returns memory addresses")
+    def test_extension_keeps_generated_id_of_moved_element(self):
+        other = etree.Element('other')
+        for name, move_element in {
+            'append': other.append,
+            'extend': lambda b: other.extend([b]),
+        }.items():
+            with self.subTest(name):
+                root = etree.XML('<!DOCTYPE a [<!ATTLIST b k ID #REQUIRED>]><a><b k="x"/></a>')
+                result = self._transform_and_move(
+                    root, move_element, 'generate-id(myns:move(a/b[1])/@k)')
+                self.assertTrue(result.text)
+                self.assertEqual(result.get('before'), result.text)
+
     def test_variable_result_tree_fragment(self):
         tree = self.parse('<a><b>B</b><b/></a>')
         style = self.parse('''\
