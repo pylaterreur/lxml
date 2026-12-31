@@ -539,6 +539,11 @@ cdef object moveNodeToDocument_locked(_Document doc, xmlDoc* c_source_doc,
     cdef _Element proxy
     proxy_count = _reconcileNamespaces_locked(doc, c_element)
 
+    # When libxml2 < 2.13 moves ID attributes, it leaves those with flags of libxslt in their type
+    # in the ID table of the source document, and libxml2 2.9.2 all of them.
+    if tree.LIBXML_VERSION < 21300 and c_source_doc is not doc._c_doc and c_source_doc.ids is not NULL:
+        _removeSubtreeIds(c_source_doc, c_element)
+
     # 2) fix the names in the tree if we moved it from a different thread
     if doc._c_doc.dict is not c_source_doc.dict:
         fixThreadDictNames(c_element, c_source_doc.dict, doc._c_doc.dict)
@@ -565,8 +570,9 @@ cdef void _setTreeDoc(xmlNode* c_node, xmlDoc* c_doc) noexcept:
     if c_node.type == tree.XML_ELEMENT_NODE:
         c_attr = <tree.xmlAttr*>c_node.properties
         while c_attr:
-            if c_attr.atype == tree.XML_ATTRIBUTE_ID:
-                tree.xmlRemoveID(c_node.doc, c_attr)
+            # Validators change the type of ID attributes, and libxslt keeps flags in it.
+            if c_attr.atype:
+                _removeAttributeId(c_node.doc, c_attr)
             c_attr.doc = c_doc
             _fixDocChildren(c_attr.children, c_doc)
             c_attr = c_attr.next
@@ -581,6 +587,62 @@ cdef inline void _fixDocChildren(xmlNode* c_child, xmlDoc* c_doc) noexcept:
         if c_child.children:
             _fixDocChildren(c_child.children, c_doc)
         c_child = c_child.next
+
+
+cdef void _removeAttributeId(xmlDoc* c_doc, xmlAttr* c_attr) noexcept nogil:
+    # xmlRemoveID() resets the type, but libxslt still needs the flags in its upper bits.
+    cdef unsigned int c_flags = <unsigned int> c_attr.atype & ~0xFFu
+    tree.xmlRemoveID(c_doc, c_attr)
+    c_attr.atype = <tree.xmlAttributeType> (c_attr.atype | c_flags)
+
+
+cdef void _removeSubtreeIds(xmlDoc* c_doc, xmlNode* c_element) noexcept nogil:
+    cdef tree.xmlAttr* c_attr
+    tree.BEGIN_FOR_EACH_ELEMENT_FROM(c_element, c_element, 1)
+    if c_element.type == tree.XML_ELEMENT_NODE:
+        c_attr = c_element.properties
+        while c_attr is not NULL:
+            if c_attr.atype:
+                _removeAttributeId(c_doc, c_attr)
+            c_attr = c_attr.next
+    tree.END_FOR_EACH_ELEMENT_FROM(c_element)
+
+
+cdef bint _markIdAttributes(xmlDoc* c_doc, xmlNode* c_element, void* c_marker) noexcept nogil:
+    """Mark the ID attributes in the subtree before a validation, which sets the type of all
+    attributes to the one from the schema or DTD.
+
+    Returns true if _restoreIdAttributes() must restore their type afterwards.  libxml2 < 2.13
+    needs it to remove an attribute from the ID table when it changes or frees the attribute.
+
+    Python error logs can validate the tree again during the validation, so 'c_marker' must be
+    unique for each of them.
+    """
+    cdef tree.xmlAttr* c_attr
+    if tree.LIBXML_VERSION >= 21300 or c_doc.ids is NULL:
+        return False
+    tree.BEGIN_FOR_EACH_ELEMENT_FROM(c_element, c_element, 1)
+    if c_element.type == tree.XML_ELEMENT_NODE:
+        c_attr = c_element.properties
+        while c_attr is not NULL:
+            if c_attr.atype == tree.XML_ATTRIBUTE_ID and c_attr._private is NULL:
+                c_attr._private = c_marker
+            c_attr = c_attr.next
+    tree.END_FOR_EACH_ELEMENT_FROM(c_element)
+    return True
+
+
+cdef void _restoreIdAttributes(xmlNode* c_element, void* c_marker) noexcept nogil:
+    cdef tree.xmlAttr* c_attr
+    tree.BEGIN_FOR_EACH_ELEMENT_FROM(c_element, c_element, 1)
+    if c_element.type == tree.XML_ELEMENT_NODE:
+        c_attr = c_element.properties
+        while c_attr is not NULL:
+            if c_attr._private is c_marker:
+                c_attr._private = NULL
+                c_attr.atype = tree.XML_ATTRIBUTE_ID
+            c_attr = c_attr.next
+    tree.END_FOR_EACH_ELEMENT_FROM(c_element)
 
 
 cdef int _fixCNs(_Document doc, xmlNode* c_start_node, xmlNode* c_node,

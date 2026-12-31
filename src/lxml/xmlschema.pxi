@@ -128,6 +128,8 @@ cdef class XMLSchema(_Validator):
         cdef _Document doc
         cdef _Element root_node
         cdef xmlDoc* c_doc
+        cdef xmlNode* c_root
+        cdef bint has_ids
         cdef int ret
 
         assert self._c_schema is not NULL, "Schema instance not initialised"
@@ -153,8 +155,12 @@ cdef class XMLSchema(_Validator):
             names_dict = doc.lock_dict_owned()
             try:
                 c_doc = _fakeRootDoc(doc, root_node._c_node)
+                c_root = tree.xmlDocGetRootElement(c_doc)
                 with nogil:
+                    has_ids = _markIdAttributes(doc._c_doc, c_root, valid_ctxt)
                     ret = xmlschema.xmlSchemaValidateDoc(valid_ctxt, c_doc)
+                    if has_ids:
+                        _restoreIdAttributes(c_root, valid_ctxt)
                 _destroyFakeDoc(doc._c_doc, c_doc)
             finally:
                 _unlockDictOwned(names_dict)
@@ -212,12 +218,18 @@ cdef class _ParserSchemaValidationContext:
             self._add_default_attributes)
 
     cdef void inject_default_attributes(self, xmlDoc* c_doc) noexcept:
+        cdef xmlNode* c_root
+        cdef bint has_ids
         # we currently need to insert default attributes manually
         # after parsing, as libxml2 does not support this at parse
         # time
         if self._add_default_attributes:
             with nogil:
+                c_root = tree.xmlDocGetRootElement(c_doc)
+                has_ids = _markIdAttributes(c_doc, c_root, self._valid_ctxt)
                 xmlschema.xmlSchemaValidateDoc(self._valid_ctxt, c_doc)
+                if has_ids:
+                    _restoreIdAttributes(c_root, self._valid_ctxt)
 
     cdef int connect(self, xmlparser.xmlParserCtxt* c_ctxt, _BaseErrorLog error_log) except -1:
         if self._valid_ctxt is NULL:

@@ -138,7 +138,9 @@ cdef class RelaxNG(_Validator):
         cdef _Document doc
         cdef _Element root_node
         cdef xmlDoc* c_doc
+        cdef xmlNode* c_root
         cdef relaxng.xmlRelaxNGValidCtxt* valid_ctxt
+        cdef bint has_ids
         cdef int ret
 
         assert self._c_schema is not NULL, "RelaxNG instance not initialised"
@@ -160,8 +162,12 @@ cdef class RelaxNG(_Validator):
             names_dict = doc.lock_dict_owned()
             try:
                 c_doc = _fakeRootDoc(doc, root_node._c_node)
+                c_root = tree.xmlDocGetRootElement(c_doc)
                 with nogil:
+                    has_ids = _markIdAttributes(doc._c_doc, c_root, valid_ctxt)
                     ret = relaxng.xmlRelaxNGValidateDoc(valid_ctxt, c_doc)
+                    if has_ids:
+                        _restoreIdAttributes(c_root, valid_ctxt)
                 _destroyFakeDoc(doc._c_doc, c_doc)
             finally:
                 _unlockDictOwned(names_dict)

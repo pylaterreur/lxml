@@ -363,7 +363,9 @@ cdef class DTD(_Validator):
         cdef _Document doc
         cdef _Element root_node
         cdef xmlDoc* c_doc
+        cdef xmlNode* c_root
         cdef dtdvalid.xmlValidCtxt* valid_ctxt
+        cdef bint has_ids
         cdef int ret = -1
 
         assert self._c_dtd is not NULL, "DTD not initialised"
@@ -386,7 +388,12 @@ cdef class DTD(_Validator):
         try:
             with self._error_log:
                 c_doc = _fakeRootDoc(doc, root_node._c_node)
+                c_root = tree.xmlDocGetRootElement(c_doc)
+                # xmlValidateDtd() clears the ID table of the document that it validates.
+                has_ids = c_doc is not doc._c_doc and _markIdAttributes(doc._c_doc, c_root, valid_ctxt)
                 ret = dtdvalid.xmlValidateDtd(valid_ctxt, c_doc, self._c_dtd)
+                if has_ids:
+                    _restoreIdAttributes(c_root, valid_ctxt)
                 _destroyFakeDoc(doc._c_doc, c_doc)
         finally:
             _unlockDictOwned(names_dict)
